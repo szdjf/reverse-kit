@@ -4,7 +4,7 @@
 
 > 仅供学习与研究，请勿用于任何违法违规用途。
 
-## 功能一览（Alt+1~7 快捷切换）
+## 功能一览（Alt+1~8 快捷切换）
 
 | 工具 | 说明 |
 | --- | --- |
@@ -15,6 +15,7 @@
 | 专业加解密 | AES（CBC/ECB/CFB/OFB/CTR 多填充）、国密 SM2/SM4、PBKDF2 |
 | Base64 转图片 | Base64 图片数据预览与还原保存 |
 | 编程术语翻译 | 变量名 / 代码标识符 → 编程语境中文，支持 AI 逐词拆解 |
+| JSON 格式化 | 格式化 / 压缩 / 转义互转 / 按路径取值（`data.list[0].token`），报错标注行列 |
 
 ### 编程术语翻译的玩法
 
@@ -54,9 +55,9 @@ npm run tauri build    # 构建 release exe
 ## 项目结构
 
 ```
-├── index.html                 # 单页入口 + 七个工具面板骨架
+├── index.html                 # 单页入口 + 八个工具面板骨架
 ├── src/main.js                # 工具状态机、面板渲染、事件分发
-├── src/lib/tools.js           # 各工具实现（curl 解析、加解密、编解码）
+├── src/lib/tools.js           # 各工具实现（curl 解析、加解密、编解码、JSON 处理）
 ├── src/lib/translator.js      # 术语翻译内核：词典 + 拆词 + AI 调度
 ├── ai-translate.config.example.js  # AI 配置模板
 ├── pack.ps1                   # 一键打包脚本（MSVC 编译 + 产物分发）

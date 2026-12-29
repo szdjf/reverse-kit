@@ -451,3 +451,91 @@ export function runAll(ctx) {
   }
   return out
 }
+
+/* ---------------- JSON 工具 ---------------- */
+
+// JSON.parse 失败时把 position 换算成行号 + 列号，方便对大段响应定位错漏
+function jsonParseWithPosition(text) {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    const match = /position (\d+)/.exec(error.message)
+    if (!match) throw new Error('JSON 解析失败：' + error.message)
+    const pos = Number(match[1])
+    const before = String(text).slice(0, pos)
+    const line = before.split('\n').length
+    const col = pos - before.lastIndexOf('\n')
+    throw new Error(`JSON 解析失败：第 ${line} 行第 ${col} 列附近有语法错误（字符位置 ${pos}）`)
+  }
+}
+
+// 路径取值：支持 data.list[0].token、data['list'][0] 写法，$ 前缀可选
+function jsonGetPath(root, path) {
+  const raw = String(path || '').trim().replace(/^\$[.]?/, '')
+  if (!raw) throw new Error('请输入取值路径，如 data.list[0].token')
+
+  const normalized = raw
+    .replace(/\[\s*'([^']*)'\s*\]/g, '.$1')
+    .replace(/\[\s*"([^"]*)"\s*\]/g, '.$1')
+    .replace(/\[\s*(\d+)\s*\]/g, '.$1')
+  const parts = normalized.split('.').filter(Boolean)
+
+  let cursor = root
+  const walked = []
+  for (const part of parts) {
+    walked.push(part)
+    if (cursor === null || typeof cursor !== 'object') {
+      throw new Error(`取值失败：${walked.join('.')} 之前已不是对象或数组`)
+    }
+    if (Array.isArray(cursor) && !/^\d+$/.test(part)) {
+      throw new Error(`取值失败：${walked.slice(0, -1).join('.')} 是数组，需用 [数字] 索引`)
+    }
+    if (!(part in cursor)) {
+      throw new Error(`取值失败：路径 ${walked.join('.')} 不存在`)
+    }
+    cursor = cursor[part]
+  }
+  if (cursor === undefined) throw new Error('取值失败：路径指向 undefined')
+  return cursor
+}
+
+function jsonDescribe(value) {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return `数组（${value.length} 个元素）`
+  if (typeof value === 'object') return `对象（${Object.keys(value).length} 个键）`
+  return typeof value === 'string' ? `字符串（${value.length} 字符）` : `${typeof value}：${value}`
+}
+
+// 统一入口：format / minify / escape / unescape / extract
+export function jsonProcess(text, { action = 'format', indent = 2, path = '' } = {}) {
+  if (action === 'escape') {
+    return { text: JSON.stringify(text), meta: { message: '已转义为 JSON 字符串字面量' } }
+  }
+
+  if (action === 'unescape') {
+    let value
+    try { value = JSON.parse(text) }
+    catch { throw new Error('不是合法的 JSON 字符串字面量，请确认输入是带引号的完整字符串') }
+    if (typeof value !== 'string') throw new Error('解析结果不是文本，想格式化 JSON 请用「格式化」模式')
+    return { text: value, meta: { message: '去转义完成' } }
+  }
+
+  // format / minify / extract 都要求输入是合法 JSON
+  const value = jsonParseWithPosition(text)
+
+  if (action === 'minify') {
+    const out = JSON.stringify(value)
+    return { text: out, meta: { message: `压缩完成 · ${out.length} 字符` } }
+  }
+
+  if (action === 'extract') {
+    const result = jsonGetPath(value, path)
+    // 字符串直接裸输出（方便复制 token），其余按缩进格式化
+    const display = typeof result === 'string' ? result : JSON.stringify(result, null, Number(indent) || 2)
+    return { text: display, meta: { message: `已提取 ${path.trim()} · ${jsonDescribe(result)}` } }
+  }
+
+  const gap = indent === 'tab' ? '\t' : Number(indent) || 2
+  const out = JSON.stringify(value, null, gap)
+  return { text: out, meta: { message: `格式化完成 · ${out.split('\n').length} 行` } }
+}

@@ -89,6 +89,19 @@ const tools = {
     action: '翻译',
     hint: 'AI 已默认开启（智谱免费档）；常见词用离线词典校正，失败自动回退离线',
   },
+  json: {
+    context: 'JSON → PRETTY / VALUE',
+    title: 'JSON 格式化',
+    description: '格式化、压缩、转义互转，支持按路径取值提取 token 等字段。',
+    inputLabel: 'JSON 或字符串',
+    outputLabel: '处理结果',
+    inputPlaceholder: '粘贴 JSON 数据，如 {"code":0,"data":{"list":[]}}',
+    outputPlaceholder: '处理结果会在这里出现',
+    inputFormat: 'JSON',
+    outputFormat: 'JSON / TEXT',
+    action: '处理',
+    hint: '解析出错会标注行号列号；提取字符串直接裸输出，方便复制 token',
+  },
 }
 
 const toolOrder = Object.keys(tools)
@@ -108,6 +121,10 @@ states.crypto.key = ''
 states.crypto.decrypt = false
 
 states.translate.aiMode = TR.aiEnabled()
+
+states.json.mode = '格式化'
+states.json.indent = '2'
+states.json.path = ''
 
 states.advanced.params = {
   algorithm: 'AES',
@@ -375,6 +392,18 @@ function paintTranslateNote() {
     : '离线术语库 · 不联网 · 勾选「启用 AI」并保存即可切换'
 }
 
+function renderJsonOptions() {
+  const state = states.json
+  dynamicOptions.innerHTML =
+    fieldHTML('jsonMode', { label: '模式', kind: 'select', options: ['格式化', '压缩', '转义', '去转义', '取值'], def: '格式化' }, state.mode) +
+    (state.mode === '格式化'
+      ? fieldHTML('jsonIndent', { label: '缩进', kind: 'select', options: ['2', '4', '8', 'tab'], def: '2' }, state.indent)
+      : '') +
+    (state.mode === '取值'
+      ? fieldHTML('jsonPath', { label: '取值路径', kind: 'text', def: '', wide: true, placeholder: 'data.list[0].token' }, state.path)
+      : '')
+}
+
 function saveTranslateConfig() {
   const patch = {
     enabled: $('#ai-enabled').checked,
@@ -440,6 +469,7 @@ function renderDynamicOptions() {
   else if (currentTool === 'crypto') renderCryptoOptions()
   else if (currentTool === 'timestamp') renderClock()
   else if (currentTool === 'translate') renderTranslateOptions()
+  else if (currentTool === 'json') renderJsonOptions()
   else {
     dynamicOptions.innerHTML = ''   // 无参数页（curl / image）清掉残留，防串台
   }
@@ -497,7 +527,7 @@ function renderTool(toolId) {
   input.placeholder = config.inputPlaceholder
   output.value = state.output
   output.placeholder = config.outputPlaceholder
-  output.classList.toggle('json-output', toolId === 'crypto')
+  output.classList.toggle('json-output', toolId === 'crypto' || toolId === 'json')
 
   if (toolId !== 'translate') moduleNote.hidden = true
 
@@ -723,6 +753,24 @@ async function execTranslate(text) {
   }
 }
 
+const JSON_MODE_MAP = { 格式化: 'format', 压缩: 'minify', 转义: 'escape', 去转义: 'unescape', 取值: 'extract' }
+
+function execJson(text) {
+  const state = states.json
+  const result = T.jsonProcess(text, {
+    action: JSON_MODE_MAP[state.mode] || 'format',
+    indent: state.indent,
+    path: state.path,
+  })
+  const isJsonOut = ['format', 'minify', 'extract'].includes(JSON_MODE_MAP[state.mode])
+  return {
+    output: result.text,
+    message: result.meta.message,
+    inputFormat: state.mode === '转义' ? 'TEXT' : state.mode === '去转义' ? 'STRING' : 'JSON',
+    outputFormat: state.mode === '转义' ? 'STRING' : isJsonOut ? 'JSON / TEXT' : 'TEXT',
+  }
+}
+
 async function dispatch(tool, text) {
   if (tool === 'base64') return execBase64(text)
   if (tool === 'curl') return execCurl(text)
@@ -731,6 +779,7 @@ async function dispatch(tool, text) {
   if (tool === 'advanced') return execAdvanced(text)
   if (tool === 'image') return execImage(text)
   if (tool === 'translate') return execTranslate(text)
+  if (tool === 'json') return execJson(text)
   throw new Error('未知工具')
 }
 
@@ -957,6 +1006,10 @@ function applyParam(name, value, structural) {
   else if (currentTool === 'crypto') {
     if (name === 'cryptoKey') states.crypto.key = value
     if (name === 'cryptoDecrypt') states.crypto.decrypt = value
+  } else if (currentTool === 'json') {
+    if (name === 'jsonMode') states.json.mode = value
+    if (name === 'jsonIndent') states.json.indent = value
+    if (name === 'jsonPath') states.json.path = value
   } else return
 
   markInputDirty()
@@ -978,7 +1031,7 @@ dynamicOptions.addEventListener('change', (event) => {
   const element = event.target.closest('[data-param]')
   if (!element) return
   const value = element.type === 'checkbox' ? element.checked : element.value
-  const structural = ['algorithm', 'signMode', 'decrypt', 'cryptoDecrypt'].includes(element.dataset.param)
+  const structural = ['algorithm', 'signMode', 'decrypt', 'cryptoDecrypt', 'jsonMode'].includes(element.dataset.param)
   applyParam(element.dataset.param, value, structural)
 })
 
@@ -999,7 +1052,7 @@ document.addEventListener('keydown', (event) => {
     executeCurrent()
     return
   }
-  if (event.altKey && /^[1-7]$/.test(event.key)) {
+  if (event.altKey && /^[1-8]$/.test(event.key)) {
     event.preventDefault()
     switchTool(toolOrder[Number(event.key) - 1])
     return
