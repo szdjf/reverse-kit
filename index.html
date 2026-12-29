@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>逆向聚合工具</title>
+    <link rel="stylesheet" href="/src/styles.css?v=9" />
+  </head>
+  <body>
+    <a class="skip-link" href="#workspace-input">跳到输入区</a>
+
+    <div class="app" id="app">
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <span class="brand-name">逆向聚合工具</span>
+        </div>
+
+        <div class="titlebar-context" data-tauri-drag-region>
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>本地工作区</span>
+          <span class="context-divider" aria-hidden="true">/</span>
+          <span id="titlebar-context">TEXT · BASE64</span>
+        </div>
+
+        <div class="titlebar-actions">
+          <button
+            class="pin-button"
+            id="pin-button"
+            type="button"
+            aria-pressed="false"
+            aria-keyshortcuts="Alt+T"
+            title="将窗口置于最前（Alt+T）"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M5.4 2.2h5.2l-.7 4 1.8 1.8H8.4v5.1L7.6 12V8H4.3l1.8-1.8-.7-4Z" />
+            </svg>
+            <span id="pin-label">置顶</span>
+          </button>
+
+          <div class="window-controls" role="group" aria-label="窗口控制">
+            <button type="button" data-window-action="minimize" aria-label="最小化" title="最小化">─</button>
+            <button type="button" data-window-action="maximize" aria-label="最大化或还原" title="最大化或还原">□</button>
+            <button class="window-close" type="button" data-window-action="close" aria-label="关闭" title="关闭">×</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside class="sidebar">
+          <div class="nav-caption" id="nav-caption">工具</div>
+          <nav class="tool-nav" aria-labelledby="nav-caption">
+            <button class="nav-item" type="button" data-tool="curl" aria-keyshortcuts="Alt+1">
+              <span class="nav-code" aria-hidden="true">&gt;_</span>
+              <span>curl 转 requests</span>
+            </button>
+            <button class="nav-item" type="button" data-tool="timestamp" aria-keyshortcuts="Alt+2">
+              <span class="nav-code" aria-hidden="true">10</span>
+              <span>时间戳工具</span>
+            </button>
+            <button class="nav-item is-active" type="button" data-tool="base64" aria-current="page" aria-keyshortcuts="Alt+3">
+              <span class="nav-code" aria-hidden="true">64</span>
+              <span>Base64 编解码</span>
+            </button>
+            <button class="nav-item" type="button" data-tool="crypto" aria-keyshortcuts="Alt+4">
+              <span class="nav-code" aria-hidden="true">AES</span>
+              <span>加解密对照</span>
+            </button>
+            <button class="nav-item nav-item-child" type="button" data-tool="advanced" aria-keyshortcuts="Alt+5">
+              <span class="nav-code" aria-hidden="true">SM2</span>
+              <span>专业加解密</span>
+            </button>
+            <button class="nav-item" type="button" data-tool="image" aria-keyshortcuts="Alt+6">
+              <span class="nav-code" aria-hidden="true">IMG</span>
+              <span>Base64 转图片</span>
+            </button>
+            <button class="nav-item" type="button" data-tool="translate" aria-keyshortcuts="Alt+7">
+              <span class="nav-code" aria-hidden="true">译</span>
+              <span>编程术语翻译</span>
+            </button>
+          </nav>
+
+          <div class="sidebar-foot">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>数据只在内存中</span>
+            <span class="version">v0.1</span>
+          </div>
+        </aside>
+
+        <main class="workspace" id="workspace">
+          <section class="workspace-heading" aria-labelledby="tool-title">
+            <div>
+              <p class="kicker" id="tool-kicker">TEXT → BASE64</p>
+              <h1 id="tool-title">Base64 编解码</h1>
+              <p class="tool-description" id="tool-description">文本与 Base64 互转，中文按 UTF-8 处理。</p>
+            </div>
+          </section>
+
+          <section class="toolbar" aria-label="转换选项">
+            <div class="tool-options dynamic-options" id="dynamic-options" hidden></div>
+            <div class="tool-options" id="base64-options">
+              <div class="segmented" role="group" aria-label="Base64 转换方向">
+                <button type="button" data-mode="encode" aria-pressed="true">编码</button>
+                <button type="button" data-mode="decode" aria-pressed="false">解码</button>
+              </div>
+              <label class="check-option">
+                <input id="url-safe" type="checkbox" />
+                <span>URL-safe</span>
+              </label>
+              <label class="check-option" id="auto-pad-option">
+                <input id="auto-pad" type="checkbox" checked />
+                <span>自动补齐 =</span>
+              </label>
+            </div>
+            <p class="module-note" id="module-note" hidden></p>
+
+            <div class="execute-hint">
+              <kbd>Ctrl ↵</kbd>
+              <span>执行</span>
+            </div>
+          </section>
+
+          <div class="workbench">
+            <section class="pane input-pane" aria-labelledby="input-label">
+              <header class="pane-header">
+                <div class="pane-heading">
+                  <span class="pane-tag">IN</span>
+                  <label id="input-label" for="workspace-input">原始文本</label>
+                </div>
+                <button class="text-button" id="clear-button" type="button">清空</button>
+              </header>
+              <textarea
+                id="workspace-input"
+                class="code-area"
+                placeholder="粘贴要编码的文本"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                wrap="soft"
+              ></textarea>
+              <footer class="pane-footer">
+                <span id="input-format">UTF-8</span>
+                <span id="input-characters">0 字符</span>
+              </footer>
+            </section>
+
+            <div class="byte-rail" role="group" aria-label="输入输出字节统计">
+              <div class="rail-readout">
+                <span>IN</span>
+                <strong id="rail-input-bytes">0 B</strong>
+              </div>
+              <span class="rail-line" aria-hidden="true"></span>
+              <button class="rail-run" id="run-button" type="button" aria-keyshortcuts="Control+Enter">
+                <span class="rail-arrow" aria-hidden="true">→</span>
+                <span id="run-label">编码</span>
+              </button>
+              <span class="rail-line" aria-hidden="true"></span>
+              <div class="rail-readout">
+                <span>OUT</span>
+                <strong id="rail-output-bytes">0 B</strong>
+              </div>
+            </div>
+
+            <section class="pane output-pane" aria-labelledby="output-label">
+              <header class="pane-header">
+                <div class="pane-heading">
+                  <span class="pane-tag">OUT</span>
+                  <label id="output-label" for="workspace-output">Base64</label>
+                </div>
+                <button class="copy-button" id="copy-button" type="button" disabled>复制</button>
+              </header>
+              <textarea
+                id="workspace-output"
+                class="code-area"
+                placeholder="结果会在这里出现"
+                aria-describedby="message-text"
+                readonly
+                spellcheck="false"
+                wrap="soft"
+              ></textarea>
+              <div class="image-preview" id="image-preview" hidden>
+                <img id="image-preview-img" alt="图片 Base64 解码预览" />
+              </div>
+              <footer class="pane-footer">
+                <span id="output-format">BASE64</span>
+                <span>只读结果</span>
+              </footer>
+            </section>
+          </div>
+
+          <footer class="workspace-status">
+            <div class="message" id="message" data-tone="neutral" role="status" aria-live="polite" aria-atomic="true">
+              <span class="message-mark" aria-hidden="true">·</span>
+              <span id="message-text">粘贴文本，按 Ctrl+Enter 编码</span>
+            </div>
+            <span class="keyboard-hint">Alt 1–7 切换工具</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+
+    <noscript>请启用 JavaScript 后使用本地转换工具。</noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

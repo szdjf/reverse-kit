@@ -1,0 +1,17 @@
+# 依赖与构建产物
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# 本地私有配置（含 API Key，严禁提交）
+ai-translate.config.local.js
+.env
+.env.*
+
+# 打包产物
+*.exe
+
+# 工作区/设计草稿
+.workbuddy/
+*.miora
