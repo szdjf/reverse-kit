@@ -743,11 +743,16 @@ function execImage(text) {
 async function execTranslate(text) {
   const output = await TR.translate(text)
   const partial = /AI 未返回译文|已回退离线术语库/.test(output)
+  const rows = output.split('\n').filter((line) => line.includes(' → '))
+  const properOnly = rows.length > 0 && rows.every((line) => line.includes('专名，保留原文'))
+  const message = partial
+    ? '翻译完成 · 部分术语未识别（详见结果标注）'
+    : properOnly
+      ? '命中专名 · 保留原文（未调用 AI）'
+      : (states.translate.aiMode ? 'AI 翻译完成' : '离线术语库翻译完成')
   return {
     output,
-    message: partial
-      ? '翻译完成 · 部分术语未识别（详见结果标注）'
-      : (states.translate.aiMode ? 'AI 翻译完成' : '离线术语库翻译完成'),
+    message,
     inputFormat: 'EN / CODE',
     outputFormat: 'ZH · 对照',
   }
