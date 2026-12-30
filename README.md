@@ -14,10 +14,10 @@
 | 加解密对照 | MD5 / SHA 系列 / RIPEMD160 / HMAC / Base64 一次性对照输出 |
 | 专业加解密 | AES（CBC/ECB/CFB/OFB/CTR 多填充）、国密 SM2/SM4、PBKDF2 |
 | Base64 转图片 | Base64 图片数据预览与还原保存 |
-| 编程术语翻译 | 变量名 / 代码标识符 → 编程语境中文，支持 AI 逐词拆解 |
+| 编程术语英汉互译 | 英文变量名 / 中文术语 ↔ 编程语境互译，支持 AI 逐词拆解 |
 | JSON 格式化 | 格式化 / 压缩 / 转义互转 / 按路径取值（`data.list[0].token`），报错标注行列 |
 
-### 编程术语翻译的玩法
+### 编程术语英汉互译的玩法
 
 输入 `ScrapeDiagnosisReport` 这类标识符，输出整体译文 + 逐词拆解，帮助记忆：
 
@@ -25,6 +25,14 @@
 ScrapeDiagnosisReport → 抓取诊断报告（Scrape 抓取 + Diagnosis 诊断 + Report 报告）
 add_messages → 追加消息（add 添加 + messages 消息）
 thread_id → 线程 ID（thread 线程 + id）
+```
+
+反过来输入中文术语，自动识别方向译成英文（反向词典 + AI）：
+
+```
+配置项 → config item（配置 config + 项 item）
+集合 → collection
+爬取诊断报告 → scrape diagnostic report
 ```
 
 - 内置离线词典：常见编程术语零延迟、零错译（`collection → 集合`，不是「收藏品」）

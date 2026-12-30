@@ -581,14 +581,177 @@ async function resolveTranslation(text) {
   }).join('\n')
 }
 
+/* ==================== 中译英：中文术语 → 英文 ==================== */
+
+const HAS_ZH = /[一-鿿]/
+
+// 反向词典：把英文词典（PHRASES / WORDS）翻过来建「纯中文 → 英文」索引。
+// 只收纯汉字词条（不含空格、斜杠、英文）；同一个中文有多个英文时取更长的
+// 标准名（config 优先于 cfg、error 优先于 err），缩写/复数靠下面的偏好表纠正。
+const ZH_INDEX = new Map()
+for (const source of [PHRASES, WORDS]) {
+  for (const [en, value] of Object.entries(source)) {
+    const zh = typeof value === 'string' ? value : value?.zh
+    if (!zh || !/^[一-鿿]{1,8}$/.test(zh)) continue
+    if (PROPER.has(en)) continue
+    const prev = ZH_INDEX.get(zh)
+    if (!prev || en.length > prev.length) ZH_INDEX.set(zh, en)
+  }
+}
+// 冲突词的偏好取值：缩写/复数/歧义词人工定为标准术语
+const ZH_PREFER = {
+  复制: 'copy', 调用: 'call', 消息: 'message', 变量: 'var', 工具: 'tool',
+  补全: 'completion', 参数: 'parameter', 数量: 'count', 开始: 'start', 状态: 'status',
+  属性: 'property', 临时: 'temp', 当前: 'current', 索引: 'index',
+}
+for (const [zh, en] of Object.entries(ZH_PREFER)) ZH_INDEX.set(zh, en)
+
+// 抽取中文条目：按空白与常见标点切分，只保留含中文的条目（去重保序）
+function extractZhTerms(text) {
+  const raw = String(text || '').split(/[\s,，。；;：:!！?？、\/\\|]+/)
+  const seen = new Set()
+  const out = []
+  for (const part of raw) {
+    const term = part.trim()
+    if (!term || !HAS_ZH.test(term) || seen.has(term)) continue
+    seen.add(term)
+    out.push(term)
+  }
+  return out
+}
+
+// 用反向词典对中文条目做最长匹配切分：
+// 命中的段带英文译文，未命中的汉字串留给 AI 整条翻译
+function splitChineseTerm(term) {
+  const chars = [...term]
+  const pieces = []
+  let pending = ''
+  let i = 0
+  while (i < chars.length) {
+    let hit = null
+    for (let len = Math.min(8, chars.length - i); len >= 1; len--) {
+      const candidate = chars.slice(i, i + len).join('')
+      if (ZH_INDEX.has(candidate)) {
+        hit = { zh: candidate, en: ZH_INDEX.get(candidate), len }
+        break
+      }
+    }
+    if (hit) {
+      if (pending) { pieces.push({ zh: pending, en: null }); pending = '' }
+      pieces.push({ zh: hit.zh, en: hit.en })
+      i += hit.len
+    } else {
+      pending += chars[i]
+      i += 1
+    }
+  }
+  if (pending) pieces.push({ zh: pending, en: null })
+  return pieces
+}
+
+// 中译英逐条提问的 prompt（与英译中单词语义对称）
+const ZH_WORD_PROMPT = '把编程领域的中文术语译成英文，只输出英文译文，不要解释，不要输出中文。'
+
+// 收敛 AI 的中译英回答：空 / 复读原文 / 仍含中文 / 无英文字母一律判为未识别
+function normalizeZhAnswer(raw, term) {
+  let s = String(raw || '').trim()
+  if (!s) return null
+  s = s.split('\n')[0].trim()
+  s = s.replace(/^(?:译文|英文|翻译|含义|English|Translation)[:：]\s*/i, '')
+  s = s.replace(/\s*(?:→|->|=>).*$/, '')
+  s = cleanTerm(s).replace(/^[「『"'`]+|[」』"'`]+$/g, '').trim()
+  s = s.replace(/[。.;；,，]+$/, '')
+  if (!s || HAS_ZH.test(s)) return null
+  if (s.toLowerCase() === String(term).toLowerCase()) return null
+  if (!/[A-Za-z]/.test(s)) return null
+  return s
+}
+
+async function aiTranslateZhTerm(term) {
+  const raw = await translateAI(term, ZH_WORD_PROMPT)
+  return normalizeZhAnswer(raw, term)
+}
+
+// 中译英单行输出：词典整条命中带拆解，AI 整条命中直接出，都没有则标注未收录
+function formatZhRow(p) {
+  if (p.source === 'dict') {
+    const breakdown = p.pieces.length > 1
+      ? `（${p.pieces.map((x) => `${x.zh} ${x.en}`).join(' + ')}）`
+      : ''
+    return `${p.term} → ${p.en}${breakdown}`
+  }
+  if (p.source === 'ai') return `${p.term} → ${p.en}`
+  const known = p.pieces.filter((x) => x.en)
+  const missing = p.pieces.filter((x) => !x.en).map((x) => x.zh)
+  const en = known.map((x) => x.en).join(' ')
+  if (!missing.length && known.length) {
+    const breakdown = p.pieces.length > 1
+      ? `（${p.pieces.map((x) => `${x.zh} ${x.en}`).join(' + ')}）`
+      : ''
+    return `${p.term} → ${en}${breakdown}`
+  }
+  return `${p.term} → ${en || p.term}  · 未收录：${missing.join('、')}`
+}
+
+// 中译英主流程：反向词典优先整条命中；没兜住的条目问 AI 整条译；全失败交外层回退离线
+async function resolveZhTranslation(text) {
+  const terms = extractZhTerms(text)
+  if (!terms.length) return '未识别到中文术语，请粘贴中文术语或短语。'
+
+  const cfg = getConfig()
+  const pureAI = cfg.dictionaryGuard === false
+  const plan = terms.map((term) => {
+    const pieces = splitChineseTerm(term)
+    const fullHit = pieces.length > 0 && pieces.every((x) => x.en)
+    if (fullHit && !pureAI) {
+      return { term, pieces, en: pieces.map((x) => x.en).join(' '), source: 'dict' }
+    }
+    return { term, pieces, en: null, source: null }
+  })
+
+  const pending = plan.filter((p) => !p.source).slice(0, MAX_AI_WORDS)
+  let failedRequests = 0
+  if (pending.length) {
+    await mapLimit(pending, 4, async (p) => {
+      try {
+        const answer = await aiTranslateZhTerm(p.term)
+        if (answer) { p.en = answer; p.source = 'ai' }
+        else failedRequests++
+      } catch { failedRequests++ }
+    })
+  }
+  if (pending.length && failedRequests === pending.length) {
+    throw new Error('AI 请求全部失败，请检查网络或 API Key')
+  }
+
+  return plan.map(formatZhRow).join('\n')
+}
+
+// 中译英离线入口：只用反向词典最长匹配，未命中标注未收录
+function translateZhOffline(text) {
+  const terms = extractZhTerms(text)
+  if (!terms.length) return '未识别到中文术语，请粘贴中文术语或短语。'
+
+  const rows = terms.map((term) => {
+    const pieces = splitChineseTerm(term)
+    const fullHit = pieces.length > 0 && pieces.every((x) => x.en)
+    if (fullHit) {
+      return formatZhRow({ term, pieces, en: pieces.map((x) => x.en).join(' '), source: 'dict' })
+    }
+    return formatZhRow({ term, pieces, en: null, source: null })
+  })
+  return [`识别 ${rows.length} 个中文术语 · 离线术语库`, '', ...rows].join('\n')
+}
+
 // 对外统一入口：AI 开着时走「词典 + 逐词 AI」；失败自动回退离线，保证不白屏
 async function translate(text) {
-  if (!aiEnabled()) return translateOffline(text)
+  const zhMode = HAS_ZH.test(String(text))
+  if (!aiEnabled()) return zhMode ? translateZhOffline(text) : translateOffline(text)
   try {
-    return await resolveTranslation(text)
+    return zhMode ? await resolveZhTranslation(text) : await resolveTranslation(text)
   } catch (error) {
     const detail = error instanceof Error ? error.message : ''
-    const offline = translateOffline(text)
+    const offline = zhMode ? translateZhOffline(text) : translateOffline(text)
     return `${offline}\n\n（AI 请求失败，已回退离线术语库：${detail}）`
   }
 }

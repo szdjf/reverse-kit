@@ -77,17 +77,17 @@ const tools = {
     hint: '按魔数嗅探真实格式，图片只通过 img.src 在本地渲染',
   },
   translate: {
-    context: 'EN → ZH · CODE',
-    title: '编程术语翻译',
-    description: '把变量名、缩写、下划线标识符译成编程语境的中文，专名保留原文。',
-    inputLabel: '英文术语或代码',
-    outputLabel: '中英对照',
-    inputPlaceholder: '粘贴变量名、缩写或整段代码，如 collection / convert_to_openai_messages',
-    outputPlaceholder: '中英对照表会在这里出现',
-    inputFormat: 'EN / CODE',
-    outputFormat: 'ZH · 对照',
+    context: 'EN ⇄ ZH · CODE',
+    title: '编程术语英汉互译',
+    description: '变量名、代码标识符与中文术语双向互译（编程语境），专名保留原文。',
+    inputLabel: '英文或中文术语',
+    outputLabel: '英汉对照',
+    inputPlaceholder: '粘贴英文变量名 / 中文术语，如 ScrapeDiagnosisReport 或 集合',
+    outputPlaceholder: '英汉对照结果会在这里出现',
+    inputFormat: 'EN / ZH',
+    outputFormat: 'ZH / EN',
     action: '翻译',
-    hint: 'AI 已默认开启（智谱免费档）；常见词用离线词典校正，失败自动回退离线',
+    hint: '自动识别方向：中文输入译成英文（反向词典 + AI），英文输入译成中文；失败自动回退离线',
   },
   json: {
     context: 'JSON → PRETTY / VALUE',
@@ -742,7 +742,7 @@ function execImage(text) {
 
 async function execTranslate(text) {
   const output = await TR.translate(text)
-  const partial = /AI 未返回译文|已回退离线术语库/.test(output)
+  const partial = /AI 未返回译文|已回退离线术语库|未收录/.test(output)
   const rows = output.split('\n').filter((line) => line.includes(' → '))
   const properOnly = rows.length > 0 && rows.every((line) => line.includes('专名，保留原文'))
   const message = partial
@@ -753,8 +753,8 @@ async function execTranslate(text) {
   return {
     output,
     message,
-    inputFormat: 'EN / CODE',
-    outputFormat: 'ZH · 对照',
+    inputFormat: 'EN / ZH',
+    outputFormat: 'ZH / EN',
   }
 }
 
