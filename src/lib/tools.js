@@ -454,11 +454,129 @@ export function runAll(ctx) {
 
 /* ---------------- JSON 工具 ---------------- */
 
-// JSON.parse 失败时把 position 换算成行号 + 列号，方便对大段响应定位错漏
+// 解析 Python 字面量（单引号字符串、True/False/None、尾逗号、# 注释、元组），
+// 用于 print(dict) / repr 出来的准 JSON 数据。返回 JS 值，再交给 JSON.stringify 输出。
+function parsePythonLiteral(input) {
+  const s = String(input)
+  const n = s.length
+  let i = 0
+
+  function skipSpace() {
+    while (i < n) {
+      const c = s[i]
+      if (/\s/.test(c)) { i++; continue }
+      if (c === '#') { while (i < n && s[i] !== '\n') i++; continue }
+      break
+    }
+  }
+
+  function readString(delim) {
+    i += delim.length
+    let out = ''
+    while (i < n) {
+      if (s.startsWith(delim, i)) { i += delim.length; return out }
+      const c = s[i]
+      if (c === '\\') {
+        i++
+        if (i >= n) throw new Error('字符串转义未结束')
+        const e = s[i++]
+        if (e === 'n') out += '\n'
+        else if (e === 't') out += '\t'
+        else if (e === 'r') out += '\r'
+        else if (e === 'b') out += '\b'
+        else if (e === 'f') out += '\f'
+        else if (e === '\\' || e === "'" || e === '"') out += e
+        else if (e === 'u') {
+          const hex = s.slice(i, i + 4)
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error('\\u 转义无效')
+          out += String.fromCharCode(parseInt(hex, 16))
+          i += 4
+        } else if (e === 'x') {
+          const hex = s.slice(i, i + 2)
+          if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new Error('\\x 转义无效')
+          out += String.fromCharCode(parseInt(hex, 16))
+          i += 2
+        } else out += e
+      } else {
+        out += c
+        i++
+      }
+    }
+    throw new Error('字符串未闭合')
+  }
+
+  function readValue() {
+    skipSpace()
+    if (i >= n) throw new Error('输入意外结束')
+    const c = s[i]
+
+    if (c === "'" || c === '"') {
+      const triple = s.slice(i, i + 3) === c.repeat(3) ? c.repeat(3) : c
+      return readString(triple)
+    }
+    if (c === '[' || c === '(') {
+      const close = c === '[' ? ']' : ')'
+      i++
+      const arr = []
+      skipSpace()
+      while (i < n && s[i] !== close) {
+        arr.push(readValue())
+        skipSpace()
+        if (s[i] === ',') { i++; skipSpace(); continue }
+        break
+      }
+      if (s[i] !== close) throw new Error('括号未闭合')
+      i++
+      return arr
+    }
+    if (c === '{') {
+      i++
+      const obj = {}
+      skipSpace()
+      while (i < n && s[i] !== '}') {
+        const key = readValue()
+        skipSpace()
+        if (s[i] !== ':') throw new Error('字典缺少 ":"')
+        i++
+        obj[typeof key === 'string' ? key : String(key)] = readValue()
+        skipSpace()
+        if (s[i] === ',') { i++; skipSpace(); continue }
+        break
+      }
+      if (s[i] !== '}') throw new Error('大括号未闭合')
+      i++
+      return obj
+    }
+
+    const rest = s.slice(i)
+    for (const [kw, val] of [['True', true], ['False', false], ['None', null]]) {
+      if (rest.startsWith(kw) && !/[\w]/.test(rest[kw.length] || '')) {
+        i += kw.length
+        return val
+      }
+    }
+    const num = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(rest)
+    if (num && num[0] !== '-' && num[0] !== '+') {
+      i += num[0].length
+      return Number(num[0])
+    }
+    throw new Error(`无法识别的字面量：${rest.slice(0, 12)}`)
+  }
+
+  const value = readValue()
+  skipSpace()
+  if (i !== n) throw new Error('末尾有多余内容')
+  return value
+}
+
+// 先按标准 JSON 解析；失败时兼容 Python 字面量，仍失败则报出原始 JSON 的行号列号
 function jsonParseWithPosition(text) {
   try {
-    return JSON.parse(text)
+    return { value: JSON.parse(text), python: false }
   } catch (error) {
+    try {
+      return { value: parsePythonLiteral(text), python: true }
+    } catch { /* 回落到标准 JSON 报错，便于定位真正的语法错漏 */ }
     const match = /position (\d+)/.exec(error.message)
     if (!match) throw new Error('JSON 解析失败：' + error.message)
     const pos = Number(match[1])
@@ -520,22 +638,24 @@ export function jsonProcess(text, { action = 'format', indent = 2, path = '' } =
     return { text: value, meta: { message: '去转义完成' } }
   }
 
-  // format / minify / extract 都要求输入是合法 JSON
-  const value = jsonParseWithPosition(text)
+  // format / minify / extract 支持标准 JSON，以及 Python 字典字面量
+  const parsed = jsonParseWithPosition(text)
+  const value = parsed.value
+  const compat = parsed.python ? ' · 已兼容 Python 字典语法' : ''
 
   if (action === 'minify') {
     const out = JSON.stringify(value)
-    return { text: out, meta: { message: `压缩完成 · ${out.length} 字符` } }
+    return { text: out, meta: { message: `压缩完成 · ${out.length} 字符${compat}` } }
   }
 
   if (action === 'extract') {
     const result = jsonGetPath(value, path)
     // 字符串直接裸输出（方便复制 token），其余按缩进格式化
     const display = typeof result === 'string' ? result : JSON.stringify(result, null, Number(indent) || 2)
-    return { text: display, meta: { message: `已提取 ${path.trim()} · ${jsonDescribe(result)}` } }
+    return { text: display, meta: { message: `已提取 ${path.trim()} · ${jsonDescribe(result)}${compat}` } }
   }
 
   const gap = indent === 'tab' ? '\t' : Number(indent) || 2
   const out = JSON.stringify(value, null, gap)
-  return { text: out, meta: { message: `格式化完成 · ${out.split('\n').length} 行` } }
+  return { text: out, meta: { message: `格式化完成 · ${out.split('\n').length} 行${compat}` } }
 }
