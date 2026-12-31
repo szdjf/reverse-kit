@@ -125,6 +125,7 @@ states.translate.aiMode = TR.aiEnabled()
 states.json.mode = '格式化'
 states.json.indent = '2'
 states.json.path = ''
+states.json.repair = true
 
 states.advanced.params = {
   algorithm: 'AES',
@@ -401,6 +402,9 @@ function renderJsonOptions() {
       : '') +
     (state.mode === '取值'
       ? fieldHTML('jsonPath', { label: '取值路径', kind: 'text', def: '', wide: true, placeholder: 'data.list[0].token' }, state.path)
+      : '') +
+    (state.mode === '格式化' || state.mode === '压缩' || state.mode === '取值'
+      ? checkHTML('jsonRepair', '容错修复（缺括号 / JSONP / 混杂文本）', state.repair)
       : '')
 }
 
@@ -766,6 +770,7 @@ function execJson(text) {
     action: JSON_MODE_MAP[state.mode] || 'format',
     indent: state.indent,
     path: state.path,
+    repair: state.repair,
   })
   const isJsonOut = ['format', 'minify', 'extract'].includes(JSON_MODE_MAP[state.mode])
   return {
@@ -1015,6 +1020,7 @@ function applyParam(name, value, structural) {
     if (name === 'jsonMode') states.json.mode = value
     if (name === 'jsonIndent') states.json.indent = value
     if (name === 'jsonPath') states.json.path = value
+    if (name === 'jsonRepair') states.json.repair = value
   } else return
 
   markInputDirty()

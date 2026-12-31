@@ -569,14 +569,174 @@ function parsePythonLiteral(input) {
   return value
 }
 
-// 先按标准 JSON 解析；失败时兼容 Python 字面量，仍失败则报出原始 JSON 的行号列号
-function jsonParseWithPosition(text) {
+// 容错解析：JSONP 剥壳、从混杂文本提取 JSON、补缺失括号/引号/冒号/逗号、
+// 删多余逗号与噪声字符、多段 JSON 合成数组。几乎只要还能看出结构就能转出来。
+function parseLooseJson(input) {
+  const s = String(input || '').replace(/^\uFEFF/, '')
+  const n = s.length
+  let i = 0
+  const repairs = new Set()
+  const note = (msg) => repairs.add(msg)
+
+  function skipTrivia() {
+    while (i < n) {
+      const c = s[i]
+      if (/\s/.test(c)) { i++; continue }
+      if (c === '#' || (c === '/' && s[i + 1] === '/')) {
+        while (i < n && s[i] !== '\n') i++
+        note('移除注释')
+        continue
+      }
+      if (c === '/' && s[i + 1] === '*') {
+        i += 2
+        while (i < n && !(s[i] === '*' && s[i + 1] === '/')) i++
+        i = Math.min(n, i + 2)
+        note('移除注释')
+        continue
+      }
+      break
+    }
+  }
+
+  function readString(delim) {
+    i += delim.length
+    let out = ''
+    while (i < n) {
+      if (s.startsWith(delim, i)) { i += delim.length; return out }
+      const c = s[i]
+      if (c === '\\') {
+        i++
+        if (i >= n) break
+        const e = s[i++]
+        if (e === 'n') out += '\n'
+        else if (e === 't') out += '\t'
+        else if (e === 'r') out += '\r'
+        else if (e === 'b') out += '\b'
+        else if (e === 'f') out += '\f'
+        else if (e === '\\' || e === "'" || e === '"') out += e
+        else if (e === 'u') {
+          const hex = s.slice(i, i + 4)
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) { out += String.fromCharCode(parseInt(hex, 16)); i += 4 }
+          else out += 'u' + e
+        } else if (e === 'x') {
+          const hex = s.slice(i, i + 2)
+          if (/^[0-9a-fA-F]{2}$/.test(hex)) { out += String.fromCharCode(parseInt(hex, 16)); i += 2 }
+          else out += 'x' + e
+        } else out += e
+      } else { out += c; i++ }
+    }
+    note('补全未闭合的引号')
+    return out
+  }
+
+  function readBareWord() {
+    const start = i
+    while (i < n && !/[\s:,;}\]\)=]/.test(s[i])) i++
+    return s.slice(start, i)
+  }
+
+  function readValue() {
+    skipTrivia()
+    if (i >= n) return undefined
+    const c = s[i]
+    if (c === '{' || c === '[') return readContainer(c)
+    if (c === '"' || c === "'") {
+      const delim = s.slice(i, i + 3) === c.repeat(3) ? c.repeat(3) : c
+      return readString(delim)
+    }
+    const rest = s.slice(i)
+    for (const [kw, val] of [
+      ['true', true], ['True', true], ['false', false], ['False', false],
+      ['null', null], ['None', null], ['undefined', null], ['NaN', null], ['Infinity', null],
+    ]) {
+      if (rest.startsWith(kw) && !/[\w]/.test(rest[kw.length] || '')) {
+        i += kw.length
+        if (kw !== 'true' && kw !== 'false' && kw !== 'null') note(`${kw} 转为 JSON 值`)
+        return val
+      }
+    }
+    const num = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(rest)
+    if (num && num[0] !== '-' && num[0] !== '+') {
+      i += num[0].length
+      return Number(num[0])
+    }
+    const word = readBareWord()
+    if (word) { note('裸标识符按字符串处理'); return word }
+    i++
+    note('忽略多余字符')
+    return undefined
+  }
+
+  function readContainer(open) {
+    const close = open === '{' ? '}' : ']'
+    const isObj = open === '{'
+    const out = isObj ? {} : []
+    i++
+    skipTrivia()
+    while (i < n) {
+      skipTrivia()
+      if (s[i] === close) { i++; return out }
+      if (s[i] === ',') { i++; note('删除多余逗号'); continue }
+      if (isObj) {
+        let key
+        if (s[i] === '"' || s[i] === "'") {
+          const delim = s.slice(i, i + 3) === s[i].repeat(3) ? s[i].repeat(3) : s[i]
+          key = readString(delim)
+        } else {
+          key = readBareWord()
+          if (!key) { i++; note('忽略多余字符'); continue }
+          note('裸键名补引号')
+        }
+        skipTrivia()
+        if (s[i] === ':') i++
+        else if (s[i] === '=') { i++; note('= 改为 :') }
+        else note('补全缺失的冒号')
+        out[key] = readValue()
+      } else {
+        const val = readValue()
+        if (val !== undefined) out.push(val)
+      }
+      skipTrivia()
+      if (s[i] === ',') {
+        i++
+        skipTrivia()
+        if (s[i] === close) note('删除多余逗号')
+        continue
+      }
+      if (s[i] === close) { i++; return out }
+      if (i < n) note('补全缺失的逗号')
+    }
+    note(`补全缺失的 ${close}`)
+    return out
+  }
+
+  const results = []
+  while (i < n) {
+    // 跳过 JSONP 回调名、HTML/日志前缀、噪声字符，定位下一个容器起点
+    while (i < n && s[i] !== '{' && s[i] !== '[') i++
+    if (i >= n) break
+    if (i > 0) note('剥离外层包装并提取 JSON')
+    results.push(readContainer(s[i]))
+  }
+  if (!results.length) throw new Error('未找到可解析的 JSON 结构')
+  if (results.length > 1) note('多段 JSON 合并为数组')
+  return { value: results.length === 1 ? results[0] : results, repairs: [...repairs] }
+}
+
+// 依次尝试：严格 JSON → Python 字典 → 容错修复；全失败才报标准 JSON 的行号列号
+function jsonParseWithPosition(text, repair = true) {
   try {
-    return { value: JSON.parse(text), python: false }
+    return { value: JSON.parse(text), mode: 'strict', repairs: [] }
   } catch (error) {
-    try {
-      return { value: parsePythonLiteral(text), python: true }
-    } catch { /* 回落到标准 JSON 报错，便于定位真正的语法错漏 */ }
+    if (repair) {
+      try {
+        return { value: parsePythonLiteral(text), mode: 'python', repairs: ['已兼容 Python 字典语法'] }
+      } catch { /* 继续尝试容错修复 */ }
+      try {
+        const loose = parseLooseJson(text)
+        return { value: loose.value, mode: 'repair', repairs: loose.repairs }
+      } catch { /* 回落到标准 JSON 报错，便于定位真正的语法错漏 */ }
+    }
     const match = /position (\d+)/.exec(error.message)
     if (!match) throw new Error('JSON 解析失败：' + error.message)
     const pos = Number(match[1])
@@ -625,7 +785,7 @@ function jsonDescribe(value) {
 }
 
 // 统一入口：format / minify / escape / unescape / extract
-export function jsonProcess(text, { action = 'format', indent = 2, path = '' } = {}) {
+export function jsonProcess(text, { action = 'format', indent = 2, path = '', repair = true } = {}) {
   if (action === 'escape') {
     return { text: JSON.stringify(text), meta: { message: '已转义为 JSON 字符串字面量' } }
   }
@@ -638,10 +798,12 @@ export function jsonProcess(text, { action = 'format', indent = 2, path = '' } =
     return { text: value, meta: { message: '去转义完成' } }
   }
 
-  // format / minify / extract 支持标准 JSON，以及 Python 字典字面量
-  const parsed = jsonParseWithPosition(text)
+  // format / minify / extract 支持标准 JSON、Python 字典，以及容错修复
+  const parsed = jsonParseWithPosition(text, repair)
   const value = parsed.value
-  const compat = parsed.python ? ' · 已兼容 Python 字典语法' : ''
+  const compat = parsed.repairs.length
+    ? ` · ${parsed.repairs.slice(0, 4).join('、')}${parsed.repairs.length > 4 ? ` 等 ${parsed.repairs.length} 处修复` : ''}`
+    : ''
 
   if (action === 'minify') {
     const out = JSON.stringify(value)
