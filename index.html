@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#ffffff" />
     <title>逆向聚合工具</title>
-    <link rel="stylesheet" href="/src/styles.css?v=9" />
+    <link rel="stylesheet" href="/src/styles.css?v=10" />
   </head>
   <body>
     <a class="skip-link" href="#workspace-input">跳到输入区</a>
@@ -183,6 +183,14 @@
                 spellcheck="false"
                 wrap="soft"
               ></textarea>
+              <div class="json-tree" id="json-tree" hidden>
+                <div class="json-tree-body" id="json-tree-body"></div>
+                <div class="json-tree-bar" id="json-tree-bar">
+                  <span id="json-tree-path">点击节点查看路径</span>
+                  <button type="button" id="tree-copy-path" disabled>复制路径</button>
+                  <button type="button" id="tree-copy-node" disabled>复制节点</button>
+                </div>
+              </div>
               <div class="image-preview" id="image-preview" hidden>
                 <img id="image-preview-img" alt="图片 Base64 解码预览" />
               </div>

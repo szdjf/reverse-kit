@@ -126,6 +126,11 @@ states.json.mode = '格式化'
 states.json.indent = '2'
 states.json.path = ''
 states.json.repair = true
+states.json.view = '树形'
+states.json.level = '3'
+states.json.nodeState = {}
+states.json.treeValues = new Map()
+states.json.selectedPath = ''
 
 states.advanced.params = {
   algorithm: 'AES',
@@ -170,6 +175,11 @@ const $$ = (selector) => [...document.querySelectorAll(selector)]
 const nav = $('.tool-nav')
 const input = $('#workspace-input')
 const output = $('#workspace-output')
+const jsonTree = $('#json-tree')
+const jsonTreeBody = $('#json-tree-body')
+const jsonTreePath = $('#json-tree-path')
+const treeCopyPath = $('#tree-copy-path')
+const treeCopyNode = $('#tree-copy-node')
 const outputPane = $('.output-pane')
 const runButton = $('#run-button')
 const runLabel = $('#run-label')
@@ -403,9 +413,53 @@ function renderJsonOptions() {
     (state.mode === '取值'
       ? fieldHTML('jsonPath', { label: '取值路径', kind: 'text', def: '', wide: true, placeholder: 'data.list[0].token' }, state.path)
       : '') +
+    ((state.mode === '格式化' || state.mode === '取值')
+      ? fieldHTML('jsonView', { label: '输出视图', kind: 'select', options: ['树形', '文本'], def: '树形' }, state.view) +
+        (state.view === '树形'
+          ? fieldHTML('jsonLevel', { label: '展开层级', kind: 'select', options: ['全部展开', '5 层', '3 层', '2 层', '全部收起'], def: '3 层' }, state.level)
+          : '')
+      : '') +
     (state.mode === '格式化' || state.mode === '压缩' || state.mode === '取值'
       ? checkHTML('jsonRepair', '容错修复（缺括号 / JSONP / 混杂文本）', state.repair)
       : '')
+}
+
+const JSON_LEVEL_MAP = { 全部展开: 'all', 全部收起: 'none', '5 层': '5', '3 层': '3', '2 层': '2' }
+
+function renderJsonTree() {
+  const state = states.json
+  const usable = currentTool === 'json'
+    && (state.mode === '格式化' || state.mode === '取值')
+    && state.view === '树形'
+    && Boolean(state.output)
+    && !state.dirty
+  let parsed = null
+  if (usable) {
+    try { parsed = JSON.parse(state.output) } catch { parsed = null }
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    jsonTree.hidden = true
+    output.hidden = false
+    return
+  }
+  const built = T.buildJsonTreeHtml(parsed, {
+    levelLimit: JSON_LEVEL_MAP[state.level] || '3',
+    nodeState: state.nodeState,
+  })
+  state.treeValues = built.values
+  jsonTreeBody.innerHTML = built.html
+  jsonTree.hidden = false
+  output.hidden = true
+  if (state.selectedPath && built.values.has(state.selectedPath)) {
+    jsonTreePath.textContent = state.selectedPath
+    treeCopyPath.disabled = false
+    treeCopyNode.disabled = false
+  } else {
+    state.selectedPath = ''
+    jsonTreePath.textContent = '点击节点查看路径'
+    treeCopyPath.disabled = true
+    treeCopyNode.disabled = true
+  }
 }
 
 function saveTranslateConfig() {
@@ -542,6 +596,7 @@ function renderTool(toolId) {
   window.clearTimeout(copyFeedbackTimer)
   copyButton.textContent = '复制'
   renderPreview()
+  renderJsonTree()
   renderOutputState()
   updateReadouts()
   renderMessage()
@@ -835,6 +890,7 @@ async function executeCurrent() {
   }
 
   renderPreview()
+  renderJsonTree()
   renderOutputState()
   updateReadouts()
 }
@@ -974,6 +1030,7 @@ clearButton.addEventListener('click', () => {
   input.value = ''
   output.value = ''
   hidePreview()
+  renderJsonTree()
   renderOutputState()
   updateReadouts()
   setMessage('neutral', '已清空，粘贴内容即可继续')
@@ -983,6 +1040,44 @@ clearButton.addEventListener('click', () => {
 runButton.addEventListener('click', executeCurrent)
 copyButton.addEventListener('click', copyOutput)
 pinButton.addEventListener('click', togglePin)
+
+jsonTreeBody.addEventListener('click', (event) => {
+  const row = event.target.closest('.jt-row')
+  if (!row) return
+  const path = row.dataset.path
+  const state = states.json
+  state.selectedPath = path
+  $$('.jt-row.is-selected').forEach((el) => el.classList.remove('is-selected'))
+  row.classList.add('is-selected')
+  jsonTreePath.textContent = path
+  treeCopyPath.disabled = false
+  treeCopyNode.disabled = state.treeValues.has(path) ? false : true
+  if (row.dataset.container === '1') {
+    const current = state.nodeState[path]
+    const level = JSON_LEVEL_MAP[state.level] || '3'
+    const collapsedByDefault = level === 'none' || (level !== 'all' && Number(row.style.getPropertyValue('--d')) >= Number(level))
+    const isCollapsed = current === 'closed' || (current !== 'open' && collapsedByDefault)
+    state.nodeState[path] = isCollapsed ? 'open' : 'closed'
+    renderJsonTree()
+  }
+})
+
+treeCopyPath.addEventListener('click', async () => {
+  if (!states.json.selectedPath) return
+  await writeClipboard(states.json.selectedPath)
+  treeCopyPath.textContent = '已复制'
+  window.setTimeout(() => { treeCopyPath.textContent = '复制路径' }, 800)
+})
+
+treeCopyNode.addEventListener('click', async () => {
+  const path = states.json.selectedPath
+  if (!path || !states.json.treeValues.has(path)) return
+  const value = states.json.treeValues.get(path)
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  await writeClipboard(text)
+  treeCopyNode.textContent = '已复制'
+  window.setTimeout(() => { treeCopyNode.textContent = '复制节点' }, 800)
+})
 
 base64Options.addEventListener('click', (event) => {
   const button = event.target.closest('[data-mode]')
@@ -1021,11 +1116,15 @@ function applyParam(name, value, structural) {
     if (name === 'jsonIndent') states.json.indent = value
     if (name === 'jsonPath') states.json.path = value
     if (name === 'jsonRepair') states.json.repair = value
+    if (name === 'jsonView') states.json.view = value
+    if (name === 'jsonLevel') { states.json.level = value; states.json.nodeState = {} }
   } else return
 
-  markInputDirty()
-  if (structural) {
+  const viewOnly = currentTool === 'json' && ['jsonView', 'jsonLevel'].includes(name)
+  if (!viewOnly) markInputDirty()
+  if (structural || viewOnly) {
     renderDynamicOptions()
+    renderJsonTree()
     updateRunLabel()
     runButton.title = `${runLabel.textContent}（Ctrl+Enter）`
     renderMessage()

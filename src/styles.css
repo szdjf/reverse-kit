@@ -914,6 +914,138 @@ kbd {
   color: var(--muted);
 }
 
+/* 可折叠 JSON 树 */
+.json-tree {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--editor-bg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.json-tree-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 18px;
+  scrollbar-color: var(--control-border) transparent;
+  scrollbar-width: thin;
+}
+
+.jt-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px 1px calc(8px + var(--d, 0) * 18px);
+  white-space: nowrap;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.jt-row:hover {
+  background: var(--quiet-fill);
+}
+
+.jt-row.is-selected {
+  background: var(--clay-wash);
+}
+
+.jt-btn,
+.jt-spacer {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1;
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  color: var(--secondary);
+  background: var(--panel);
+  padding: 0;
+}
+
+.jt-spacer {
+  border-color: transparent;
+  background: transparent;
+}
+
+.jt-key {
+  color: var(--secondary);
+  font-weight: 600;
+}
+
+.jt-colon {
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.jt-brace {
+  color: var(--gold-text);
+  font-weight: 700;
+}
+
+.jt-count {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: 3px;
+}
+
+.jt-tail {
+  color: var(--muted);
+}
+
+.jt-val.jt-str { color: var(--olive); }
+.jt-val.jt-num { color: var(--clay); font-weight: 600; }
+.jt-val.jt-bool { color: #805aa0; font-weight: 600; }
+.jt-val.jt-null { color: var(--muted); font-style: italic; }
+
+.json-tree-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 11px;
+}
+
+.json-tree-bar > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.json-tree-bar button {
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.json-tree-bar button:hover:not(:disabled) {
+  background: var(--soft-fill);
+}
+
+.json-tree-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .pane-footer {
   display: flex;
   flex: 0 0 30px;

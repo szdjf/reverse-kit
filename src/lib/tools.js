@@ -821,3 +821,75 @@ export function jsonProcess(text, { action = 'format', indent = 2, path = '', re
   const out = JSON.stringify(value, null, gap)
   return { text: out, meta: { message: `格式化完成 · ${out.split('\n').length} 行${compat}` } }
 }
+
+/* ---------------- JSON 树形视图 ---------------- */
+
+function treeEscape(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function treeChildPath(parent, key, isArray) {
+  if (isArray) return `${parent}[${key}]`
+  return /^[A-Za-z_$][\w$]*$/.test(key) ? `${parent}.${key}` : `${parent}[${JSON.stringify(key)}]`
+}
+
+// 生成可折叠 JSON 树的 HTML。levelLimit: 'all' | 'none' | '2' | '3' | '5'
+// nodeState: { [path]: 'open' | 'closed' }，用户手动点过的节点覆盖层级默认。
+export function buildJsonTreeHtml(root, { levelLimit = '3', nodeState = {} } = {}) {
+  const values = new Map()
+  const lines = []
+
+  function isCollapsed(path, depth) {
+    if (nodeState[path] === 'closed') return true
+    if (nodeState[path] === 'open') return false
+    if (levelLimit === 'none') return true
+    if (levelLimit === 'all') return false
+    return depth >= Number(levelLimit || 3)
+  }
+
+  function renderNode(value, path, depth, key, isArray) {
+    values.set(path, value)
+    const container = value !== null && typeof value === 'object'
+    const indent = `style="--d:${depth}"`
+    const attr = `data-path="${treeEscape(path)}"`
+    const keyHtml = key === undefined
+      ? ''
+      : isArray
+        ? ''
+        : `<span class="jt-key">"${treeEscape(key)}"</span><span class="jt-colon">:</span>`
+
+    if (!container) {
+      let cls = 'jt-null'
+      let text = 'null'
+      if (typeof value === 'string') { cls = 'jt-str'; text = `"${value}"` }
+      else if (typeof value === 'number') { cls = 'jt-num'; text = String(value) }
+      else if (typeof value === 'boolean') { cls = 'jt-bool'; text = String(value) }
+      lines.push(`<div class="jt-row jt-leaf" ${attr} ${indent}><span class="jt-spacer"></span>${keyHtml}<span class="jt-val ${cls}">${treeEscape(text)}</span></div>`)
+      return
+    }
+
+    const isObj = !Array.isArray(value)
+    const open = isObj ? '{' : '['
+    const close = isObj ? '}' : ']'
+    const entries = isObj ? Object.entries(value) : value.map((item, idx) => [idx, item])
+    const count = entries.length
+    const collapsed = isCollapsed(path, depth)
+    const btn = `<button class="jt-btn" type="button" tabindex="-1" aria-label="展开或收起">${collapsed ? '+' : '−'}</button>`
+    const badge = `<span class="jt-count">${count} items</span>`
+    lines.push(`<div class="jt-row jt-container${collapsed ? ' is-collapsed' : ''}" ${attr} data-container="1" ${indent}>${btn}${keyHtml}<span class="jt-brace">${open}</span>${badge}${collapsed ? `<span class="jt-tail">… ${close}</span>` : ''}</div>`)
+    if (collapsed) return
+
+    for (const [childKey, childValue] of entries) {
+      renderNode(childValue, treeChildPath(path, childKey, !isObj), depth + 1, childKey, !isObj)
+    }
+    lines.push(`<div class="jt-row jt-close" ${indent}><span class="jt-spacer"></span><span class="jt-brace">${close}</span></div>`)
+  }
+
+  renderNode(root, '$', 0, undefined, false)
+  return { html: lines.join(''), values }
+}
