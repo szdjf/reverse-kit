@@ -10,10 +10,10 @@
 | --- | --- |
 | curl 转 requests | 把 curl 命令转成 Python requests 代码，自动整理 headers/data |
 | 时间戳工具 | Unix 时间戳 ↔ 北京时间（UTC+8）互转，支持秒/毫秒 |
-| Base64 编解码 | 文本 ↔ Base64，支持 Utf8 / Hex / Base64 URL Safe / Latin1 |
+| Base64 编解码 | 文本 ↔ Base64；解码出 PNG/JPEG/WebP/GIF/BMP/ICO 时自动预览图片，并给出尺寸与「背景图 / 滑块拼图块」参考判断（透明通道分析） |
 | 加解密对照 | MD5 / SHA 系列 / RIPEMD160 / HMAC / Base64 一次性对照输出 |
 | 专业加解密 | AES（CBC/ECB/CFB/OFB/CTR 多填充）、国密 SM2/SM4、PBKDF2 |
-| Base64 转图片 | Base64 图片数据预览与还原保存 |
+| Base64 转图片 | 从裸 Base64 / Data URI 识别格式并预览图片，显示格式、字节数、尺寸与透明通道判断 |
 | 编程术语英汉互译 | 英文变量名 / 中文术语 ↔ 编程语境互译，支持 AI 逐词拆解 |
 | JSON 格式化 | 格式化 / 压缩 / 转义互转 / 按路径取值（`data.list[0].token`）；容错修复（Python 字典、JSONP、缺括号/引号/逗号、多余逗号、混杂文本提取、多段 JSON 合并），可关掉容错看严格报错 |
 
