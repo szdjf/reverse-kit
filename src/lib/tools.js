@@ -38,8 +38,22 @@ export function b64Encode(text, { urlSafe = false, wrap = false } = {}) {
   return { text: out, paddingAdded: 0 }
 }
 
+// 按魔数识别常见图片格式，不信任扩展名或声明，返回 MIME 或 null。
+export function sniffImageMime(bytes) {
+  const at = (i) => bytes[i]
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return 'image/png'
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg'
+  if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x38) return 'image/gif'
+  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 && at(8) === 0x57 && at(9) === 0x45 && at(10) === 0x42 && at(11) === 0x50) return 'image/webp'
+  if (at(0) === 0x42 && at(1) === 0x4d) return 'image/bmp'
+  if (at(0) === 0x00 && at(1) === 0x00 && at(2) === 0x01 && at(3) === 0x00) return 'image/x-icon'
+  return null
+}
+
 export function b64Decode(input, { urlSafe = false, autoPad = true } = {}) {
-  let s = String(input ?? '').replace(/\s+/g, '')
+  let s = String(input ?? '').trim().replace(/\s+/g, '')
+  // 接口返回图片时常见 data:image/png;base64,... 前缀，解码前直接剥掉
+  s = s.replace(/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,/i, '')
   if (urlSafe) s = s.replace(/-/g, '+').replace(/_/g, '/')
 
   const body = s.replace(/=+$/, '')
@@ -58,9 +72,11 @@ export function b64Decode(input, { urlSafe = false, autoPad = true } = {}) {
   let bin
   try { bin = atob(final) } catch { throw new Error('不是合法的 Base64 字符串') }
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
-  let text
-  try { text = decoder.decode(bytes) } catch { throw new Error('解码结果不是合法 UTF-8 文本') }
-  return { text, paddingAdded: toAdd }
+  // 图片等二进制数据不是合法 UTF-8，这里不直接抛错，交给调用方判断是不是图片
+  let text = ''
+  let utf8 = true
+  try { text = decoder.decode(bytes) } catch { utf8 = false }
+  return { text, bytes, utf8, paddingAdded: toAdd }
 }
 
 /* ============ 时间戳（FR-02） ============ */

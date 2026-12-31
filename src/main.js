@@ -3,6 +3,19 @@ import * as T from './lib/tools.js'
 import * as TR from './lib/translator.js'
 
 const PIN_STORAGE_KEY = 'reversekit.alwaysOnTop'
+const SHORTCUT_STORAGE_KEY = 'reversekit.shortcuts'
+
+function loadShortcutConfig() {
+  try {
+    const raw = localStorage.getItem(SHORTCUT_STORAGE_KEY)
+    if (raw) {
+      const saved = JSON.parse(raw)
+      return { enabled: saved.enabled !== false, scheme: saved.scheme === 'ctrlshift' ? 'ctrlshift' : 'alt' }
+    }
+  } catch { /* 忽略损坏的本地配置 */ }
+  return { enabled: true, scheme: 'alt' }
+}
+const shortcutCfg = loadShortcutConfig()
 
 const tools = {
   curl: {
@@ -34,7 +47,7 @@ const tools = {
   base64: {
     context: 'TEXT → BASE64',
     title: 'Base64 编解码',
-    description: '文本与 Base64 互转，中文按 UTF-8 处理。',
+    description: '文本与 Base64 互转；解码出图片时自动预览（滑块背景图 / 拼图块直接看）。',
     action: '编码',
   },
   crypto: {
@@ -66,7 +79,7 @@ const tools = {
   image: {
     context: 'BASE64 → IMAGE',
     title: 'Base64 转图片',
-    description: '从 Data URI 或魔数识别格式，只在本地预览图片。',
+    description: '从 Data URI 或魔数识别格式，只在本地预览图片，区分背景图与滑块拼图块。',
     inputLabel: '图片 Base64',
     outputLabel: '图片预览与信息',
     inputPlaceholder: '粘贴裸 Base64 或完整 Data URI',
@@ -180,6 +193,9 @@ const jsonTreeBody = $('#json-tree-body')
 const jsonTreePath = $('#json-tree-path')
 const treeCopyPath = $('#tree-copy-path')
 const treeCopyNode = $('#tree-copy-node')
+const shortcutEnabled = $('#shortcut-enabled')
+const shortcutScheme = $('#shortcut-scheme')
+const keyboardHint = $('#keyboard-hint')
 const outputPane = $('.output-pane')
 const runButton = $('#run-button')
 const runLabel = $('#run-label')
@@ -228,7 +244,7 @@ function escapeAttr(value) {
 
 function defaultHint() {
   return currentTool === 'base64'
-    ? (currentState().mode === 'encode' ? '粘贴文本，按 Ctrl+Enter 编码' : '粘贴 Base64，按 Ctrl+Enter 解码')
+    ? (currentState().mode === 'encode' ? '粘贴文本，按 Enter 编码' : '粘贴 Base64，按 Enter 解码')
     : tools[currentTool].hint
 }
 
@@ -271,9 +287,9 @@ function renderBase64Options() {
   tools.base64.context = state.mode === 'encode' ? 'TEXT → BASE64' : 'BASE64 → TEXT'
   tools.base64.action = state.mode === 'encode' ? '编码' : '解码'
   tools.base64.inputLabel = state.mode === 'encode' ? '原始文本' : 'Base64 文本'
-  tools.base64.outputLabel = state.mode === 'encode' ? 'Base64' : '解码文本'
-  tools.base64.inputPlaceholder = state.mode === 'encode' ? '粘贴要编码的文本' : '粘贴要解码的 Base64'
-  tools.base64.outputPlaceholder = state.mode === 'encode' ? '编码结果会在这里出现' : '解码文本会在这里出现'
+  tools.base64.outputLabel = state.mode === 'encode' ? 'Base64' : '解码结果'
+  tools.base64.inputPlaceholder = state.mode === 'encode' ? '粘贴要编码的文本' : '粘贴 Base64（图片字节会自动预览，带 data:image/... 前缀也可以）'
+  tools.base64.outputPlaceholder = state.mode === 'encode' ? '编码结果会在这里出现' : '解码文本会在这里出现；图片则显示预览与尺寸、格式信息'
   tools.base64.inputFormat = state.mode === 'encode' ? 'UTF-8' : state.urlSafe ? 'BASE64URL' : 'BASE64'
   tools.base64.outputFormat = state.mode === 'encode' ? (state.urlSafe ? 'BASE64URL' : 'BASE64') : 'UTF-8'
 }
@@ -550,10 +566,16 @@ function hidePreview() {
 
 function renderPreview() {
   const state = currentState()
-  const visible = currentTool === 'image' && Boolean(state.preview)
+  const visible = (currentTool === 'image' || currentTool === 'base64') && Boolean(state.preview)
+  if (!visible) imagePreviewImg.style.width = ''
   imagePreview.hidden = !visible
   if (!visible) imagePreviewImg.removeAttribute('src')
-  else imagePreviewImg.src = state.preview
+  else {
+    if (imagePreviewImg.getAttribute('src') !== state.preview) {
+      imagePreviewImg.style.width = ''
+      imagePreviewImg.src = state.preview
+    }
+  }
 }
 
 function renderTool(toolId) {
@@ -591,7 +613,7 @@ function renderTool(toolId) {
 
   runButton.disabled = false
   updateRunLabel()
-  runButton.title = `${runLabel.textContent}（Ctrl+Enter）`
+  runButton.title = `${runLabel.textContent}（Enter，Shift+Enter 换行）`
 
   window.clearTimeout(copyFeedbackTimer)
   copyButton.textContent = '复制'
@@ -631,6 +653,18 @@ function execBase64(text) {
     }
   }
   const result = T.b64Decode(text, { urlSafe: state.urlSafe, autoPad: state.autoPad })
+
+  // 解出来是图片字节（PNG/JPEG/WebP/GIF/BMP/ICO）就直接在面板里预览，
+  // 不再硬按 UTF-8 解码成乱码——滑块验证码的背景图 / 滑块图就是这么看的。
+  const mime = T.sniffImageMime(result.bytes)
+  if (mime) {
+    const dataUri = `data:${mime};base64,${bytesToBase64(result.bytes)}`
+    const out = presentImage(state, result.bytes, mime, dataUri, `识别为 ${mime.split('/')[1].toUpperCase()} 图片 · 已在下方预览`)
+    out.inputFormat = state.urlSafe ? 'BASE64URL' : 'BASE64'
+    return out
+  }
+  if (!result.utf8) throw new Error('解码结果不是合法 UTF-8 文本（是二进制数据，且不是常见图片格式）')
+
   const messageTextValue = result.paddingAdded > 0
     ? `已自动补齐 ${result.paddingAdded} 个 =`
     : !state.autoPad ? '未补齐 · 自动补齐已关闭' : '未补齐 · 填充已完整'
@@ -735,14 +769,7 @@ function execAdvanced(text) {
 }
 
 function sniffImage(bytes) {
-  const at = (index) => bytes[index]
-  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return 'image/png'
-  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg'
-  if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x38) return 'image/gif'
-  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 && at(8) === 0x57 && at(9) === 0x45 && at(10) === 0x42 && at(11) === 0x50) return 'image/webp'
-  if (at(0) === 0x42 && at(1) === 0x4d) return 'image/bmp'
-  if (at(0) === 0x00 && at(1) === 0x00 && at(2) === 0x01 && at(3) === 0x00) return 'image/x-icon'
-  return null
+  return T.sniffImageMime(bytes)
 }
 
 function parseImageBase64(raw) {
@@ -773,30 +800,89 @@ function parseImageBase64(raw) {
   return { bytes, mime, dataUri: `data:${mime};base64,${final}` }
 }
 
-function execImage(text) {
-  const parsed = parseImageBase64(text)
-  const state = currentState()
-  state.preview = parsed.dataUri
+function bytesToBase64(bytes) {
+  let bin = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK))
+  }
+  return btoa(bin)
+}
 
-  const lines = [
-    `格式       ${parsed.mime}`,
-    `字节数     ${T.formatBytes(parsed.bytes.length)}`,
-    `Base64 长  ${formatNumber(String(text).replace(/\s+/g, '').length)} 字符`,
+// 通过 canvas 读透明像素占比：滑块/拼图块通常是透明底小图，背景图整幅不透明。
+// 只做参考判断，canvas 不可用时静默退回尺寸信息。
+function analyzeImageKind(img) {
+  try {
+    const w = img.naturalWidth
+    const h = img.naturalHeight
+    if (!w || !h) return '无法分析'
+    const scale = Math.min(1, 400 / Math.max(w, h))
+    const cw = Math.max(1, Math.round(w * scale))
+    const ch = Math.max(1, Math.round(h * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = cw
+    canvas.height = ch
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(img, 0, 0, cw, ch)
+    const data = ctx.getImageData(0, 0, cw, ch).data
+    let transparent = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 16) transparent++
+    const ratio = transparent / (cw * ch)
+    if (ratio > 0.02) {
+      return `含透明通道（透明像素约 ${Math.round(ratio * 100)}%）· 更像滑块 / 拼图块`
+    }
+    return '整幅不透明 · 更像背景图'
+  } catch {
+    return '无法分析'
+  }
+}
+
+function imageInfoLines(mime, bytes) {
+  return [
+    `格式       ${mime}`,
+    `字节数     ${T.formatBytes(bytes.length)}`,
+    `Base64 长  ${formatNumber(Math.ceil(bytes.length / 3) * 4)} 字符`,
     '尺寸       读取中…',
+    '来源判断   分析中…',
   ]
-  imagePreviewImg.onload = () => {
-    if (currentTool !== 'image') return
+}
+
+// 图片加载完成后补齐尺寸与「背景图 / 滑块图」参考判断
+function attachImageMeta(state, dataUri) {
+  const apply = () => {
+    if (currentTool !== 'image' && currentTool !== 'base64') return
+    if (state.preview !== dataUri) return
+    if (!imagePreviewImg.naturalWidth) return
     const size = `${imagePreviewImg.naturalWidth} × ${imagePreviewImg.naturalHeight}`
-    state.output = state.output.replace('尺寸       读取中…', `尺寸       ${size}`)
+    const kind = analyzeImageKind(imagePreviewImg)
+    // 小图（滑块块常见 40–120px）放大 2 倍并保持像素清晰，方便看清形状
+    const small = imagePreviewImg.naturalWidth < 140
+    imagePreviewImg.style.width = small ? `${imagePreviewImg.naturalWidth * 2}px` : ''
+    state.output = state.output
+      .replace(/尺寸\s+读取中…/, `尺寸       ${size}`)
+      .replace(/来源判断\s+分析中…/, `来源判断   ${kind}`)
     output.value = state.output
     updateReadouts()
   }
+  imagePreviewImg.onload = apply
+  // 同一张图再次执行时不会重新触发 load，这里直接补算
+  if (imagePreviewImg.getAttribute('src') === dataUri && imagePreviewImg.complete) apply()
+}
+
+function presentImage(state, bytes, mime, dataUri, message) {
+  state.preview = dataUri
+  attachImageMeta(state, dataUri)
   return {
-    output: lines.join('\n'),
-    message: '图片已在本地预览',
+    output: imageInfoLines(mime, bytes).join('\n'),
+    message,
     inputFormat: 'BASE64 / DATA URI',
-    outputFormat: parsed.mime.toUpperCase(),
+    outputFormat: mime.toUpperCase(),
   }
+}
+
+function execImage(text) {
+  const parsed = parseImageBase64(text)
+  return presentImage(currentState(), parsed.bytes, parsed.mime, parsed.dataUri, '图片已在本地预览')
 }
 
 async function execTranslate(text) {
@@ -899,6 +985,48 @@ async function executeCurrent() {
 
 function hasTauri() {
   return Boolean(window.__TAURI_INTERNALS__)
+}
+
+function paintShortcutControls() {
+  shortcutEnabled.checked = shortcutCfg.enabled
+  shortcutScheme.value = shortcutCfg.scheme
+  shortcutScheme.disabled = !shortcutCfg.enabled
+  keyboardHint.textContent = !shortcutCfg.enabled
+    ? '快捷键已关闭'
+    : (shortcutCfg.scheme === 'ctrlshift'
+      ? 'Ctrl+Shift 1–8 切换工具 · Enter 执行'
+      : 'Alt 1–8 切换工具 · Enter 执行')
+}
+
+async function applyShortcuts() {
+  paintShortcutControls()
+  localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(shortcutCfg))
+  if (!hasTauri()) return
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const status = await invoke('set_shortcuts', { enabled: shortcutCfg.enabled, scheme: shortcutCfg.scheme })
+    if (status) setMessage('neutral', status)
+  } catch (error) {
+    setMessage('error', `快捷键设置失败：${error}`)
+  }
+}
+
+async function bindNativeShortcuts() {
+  if (!hasTauri()) return
+  try {
+    const [{ listen }, { invoke }] = await Promise.all([
+      import('@tauri-apps/api/event'),
+      import('@tauri-apps/api/core'),
+    ])
+    await listen('tool-shortcut', (event) => {
+      const index = Number(event.payload) - 1
+      if (index >= 0 && index < toolOrder.length) switchTool(toolOrder[index])
+    })
+    const status = await invoke('set_shortcuts', { enabled: shortcutCfg.enabled, scheme: shortcutCfg.scheme })
+    if (status) setMessage('neutral', status)
+  } catch (error) {
+    setMessage('error', `快捷键初始化失败：${error}`)
+  }
 }
 
 async function getNativeWindow() {
@@ -1126,7 +1254,7 @@ function applyParam(name, value, structural) {
     renderDynamicOptions()
     renderJsonTree()
     updateRunLabel()
-    runButton.title = `${runLabel.textContent}（Ctrl+Enter）`
+    runButton.title = `${runLabel.textContent}（Enter，Shift+Enter 换行）`
     renderMessage()
   }
 }
@@ -1156,24 +1284,51 @@ document.addEventListener('click', (event) => {
   if (button) runWindowAction(button.dataset.windowAction)
 })
 
+function shortcutDigit(event) {
+  if (/^[1-8]$/.test(event.key)) return Number(event.key)
+  const match = /^(?:Digit|Numpad)([1-8])$/.exec(event.code || '')
+  return match ? Number(match[1]) : 0
+}
+
 document.addEventListener('keydown', (event) => {
-  if (event.ctrlKey && event.key === 'Enter') {
+  const tag = event.target?.tagName
+  const isButton = tag === 'BUTTON' || tag === 'SELECT' || tag === 'A'
+  // Enter 执行（Shift+Enter 换行，Ctrl+Enter 兼容旧习惯）
+  if ((event.key === 'Enter' || (event.ctrlKey && event.key === 'Enter')) && !event.shiftKey && !isButton) {
     event.preventDefault()
     executeCurrent()
     return
   }
-  if (event.altKey && /^[1-8]$/.test(event.key)) {
-    event.preventDefault()
-    switchTool(toolOrder[Number(event.key) - 1])
-    return
+  // Tauri 下 Alt/Ctrl+Shift+1~8 由 Rust 原生热键转发，避免 WebView2 吞键或重复触发
+  if (!hasTauri() && shortcutCfg.enabled) {
+    const schemeOk = shortcutCfg.scheme === 'ctrlshift'
+      ? (event.ctrlKey && event.shiftKey && !event.altKey)
+      : (event.altKey && !event.ctrlKey && !event.shiftKey)
+    const digit = schemeOk ? shortcutDigit(event) : 0
+    if (digit) {
+      event.preventDefault()
+      switchTool(toolOrder[digit - 1])
+      return
+    }
   }
-  if (event.altKey && event.key.toLowerCase() === 't') {
+  if (shortcutCfg.enabled && event.altKey && event.key.toLowerCase() === 't') {
     event.preventDefault()
     togglePin()
   }
 })
 
+shortcutEnabled.addEventListener('change', () => {
+  shortcutCfg.enabled = shortcutEnabled.checked
+  applyShortcuts()
+})
+shortcutScheme.addEventListener('change', () => {
+  shortcutCfg.scheme = shortcutScheme.value === 'ctrlshift' ? 'ctrlshift' : 'alt'
+  applyShortcuts()
+})
+
 paintPinButton()
+paintShortcutControls()
+bindNativeShortcuts()
 renderTool('base64')
 executeCurrent()
 setMessage('neutral', '示例已就绪，粘贴文本即可重新编码')

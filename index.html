@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#ffffff" />
     <title>逆向聚合工具</title>
-    <link rel="stylesheet" href="/src/styles.css?v=10" />
+    <link rel="stylesheet" href="/src/styles.css?v=12" />
   </head>
   <body>
     <a class="skip-link" href="#workspace-input">跳到输入区</a>
@@ -120,7 +120,7 @@
             <p class="module-note" id="module-note" hidden></p>
 
             <div class="execute-hint">
-              <kbd>Ctrl ↵</kbd>
+              <kbd>Enter ↵</kbd>
               <span>执行</span>
             </div>
           </section>
@@ -155,7 +155,7 @@
                 <strong id="rail-input-bytes">0 B</strong>
               </div>
               <span class="rail-line" aria-hidden="true"></span>
-              <button class="rail-run" id="run-button" type="button" aria-keyshortcuts="Control+Enter">
+              <button class="rail-run" id="run-button" type="button" aria-keyshortcuts="Enter">
                 <span class="rail-arrow" aria-hidden="true">→</span>
                 <span id="run-label">编码</span>
               </button>
@@ -204,9 +204,16 @@
           <footer class="workspace-status">
             <div class="message" id="message" data-tone="neutral" role="status" aria-live="polite" aria-atomic="true">
               <span class="message-mark" aria-hidden="true">·</span>
-              <span id="message-text">粘贴文本，按 Ctrl+Enter 编码</span>
+              <span id="message-text">粘贴文本，按 Enter 编码</span>
             </div>
-            <span class="keyboard-hint">Alt 1–8 切换工具</span>
+            <div class="shortcut-controls">
+              <label class="shortcut-switch"><input type="checkbox" id="shortcut-enabled" checked /><span>快捷键</span></label>
+              <select id="shortcut-scheme" aria-label="快捷键方案">
+                <option value="alt">Alt 1–8</option>
+                <option value="ctrlshift">Ctrl+Shift 1–8</option>
+              </select>
+              <span class="keyboard-hint" id="keyboard-hint">Alt 1–8 切换工具 · Enter 执行</span>
+            </div>
           </footer>
         </main>
       </div>
